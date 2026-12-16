@@ -33,6 +33,37 @@ namespace {
 
 std::atomic<bool> g_init{false};
 
+// Return the current process's comm name (first 15 chars of argv[0] basename).
+std::string self_comm() {
+    FILE* f = std::fopen("/proc/self/comm", "r");
+    if (!f) return {};
+    char buf[32] = {0};
+    (void)!std::fgets(buf, sizeof(buf), f);
+    std::fclose(f);
+    std::string s(buf);
+    if (!s.empty() && s.back() == '\n') s.pop_back();
+    return s;
+}
+
+// Only engage in processes that will load steamclient.so. Steam's launch
+// chain forks bash, srt-logger, pressure-vessel, locale generators, etc.;
+// running the Lua loader + hook installer in every one of them broke the
+// client's bootstrap. Allowlist against /proc/self/comm. The actual Steam
+// client comm is "steam" (the main binary) and "steamwebhelper" (CEF).
+bool should_engage() {
+    // Explicit opt-out for debugging.
+    if (const char* v = std::getenv("LUATOOLS_FORCE"); v && *v) return true;
+
+    static const char* kAllow[] = {
+        "steam", "steamwebhelper", "steamclient", "gameoverlayui",
+    };
+    const std::string c = self_comm();
+    for (const char* a : kAllow) {
+        if (c == a) return true;
+    }
+    return false;
+}
+
 void configure_logger_from_env() {
     const char* v = std::getenv("LUATOOLS_LOG");
     if (!v) return;
@@ -61,20 +92,29 @@ void apply_probe_env() {
     }
 }
 
-void defer_hook_install() {
+void defer_all_init() {
     std::thread([]{
         using namespace std::chrono_literals;
-        for (int tries = 0; tries < 300; ++tries) {
+        for (int tries = 0; tries < 600; ++tries) {
             auto m = luatools::scan::find_module("steamclient.so");
             if (m.text_size) {
-                if (luatools::steam::install_hooks()) {
-                    apply_probe_env();
-                    return;
-                }
+                // Only now: load Lua scripts, start watcher, install hooks.
+                // Ensures bootstrap/updater processes (which also match
+                // comm=steam but never load steamclient.so) don't pay the
+                // cost and don't break Steam's launch chain.
+                auto paths = luatools::SteamPaths::resolve();
+                LT_INFO("steamclient.so found — activating (steam root: {})",
+                        paths.steam_root.string());
+                luatools::stage_manifests_from_stplug(paths);
+                luatools::load_all_scripts(paths);
+                luatools::start_watcher(paths);
+                if (luatools::steam::install_hooks()) apply_probe_env();
+                return;
             }
             std::this_thread::sleep_for(100ms);
         }
-        LT_ERROR("gave up waiting for steamclient.so after 30s");
+        // Bootstrap / updater path: steamclient.so never loads here. Quietly
+        // exit without logging an error.
     }).detach();
 }
 
@@ -85,20 +125,24 @@ void luatools_init() {
     if (g_init.exchange(true)) return;
 
     configure_logger_from_env();
-    LT_INFO("luatools preload active (pid={})", static_cast<int>(getpid()));
 
-    auto paths = luatools::SteamPaths::resolve();
-    LT_INFO("steam root: {}", paths.steam_root.string());
+    if (!should_engage()) {
+        // Preloaded into an ancillary process (bash, srt-logger, …). Stay quiet
+        // and do nothing — the real Steam process will load the same library.
+        return;
+    }
 
-    luatools::stage_manifests_from_stplug(paths);
-    luatools::load_all_scripts(paths);
-    luatools::start_watcher(paths);
+    LT_INFO("luatools preload active (pid={}, comm={})",
+            static_cast<int>(getpid()), self_comm());
 
-    defer_hook_install();
+    // Lua load + watcher + hooks are all deferred to the moment
+    // steamclient.so is observed in this process.
+    defer_all_init();
 }
 
 extern "C" __attribute__((destructor))
 void luatools_fini() {
+    if (!g_init.load()) return;
     luatools::stop_watcher();
     luatools::steam::remove_hooks();
     LT_INFO("luatools unloaded");

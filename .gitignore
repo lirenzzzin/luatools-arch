@@ -20,3 +20,5 @@ src/sdk/
 .idea/
 compile_commands.json
 .clangd/
+# vendored lua build artifacts
+third_party/lua-*/src/*.o

@@ -23,6 +23,12 @@
 
 namespace luatools::steam {
 
+std::atomic<std::uintptr_t> g_explicit_sc_base{0};
+
+void set_steamclient_base(std::uintptr_t base) {
+    g_explicit_sc_base.store(base, std::memory_order_release);
+}
+
 namespace {
 
 constexpr std::size_t kClassCount = 4;
@@ -204,9 +210,13 @@ std::size_t override_for(std::string_view method) {
 }
 
 bool resolve_vtable_live(const VTableSpec& spec, LiveVTable& out) {
-    auto mod = scan::find_module("steamclient.so");
-    if (!mod.text_size) return false;
-    out.base = reinterpret_cast<void**>(mod.base + spec.vtable_rva);
+    std::uintptr_t base = g_explicit_sc_base.load(std::memory_order_acquire);
+    if (!base) {
+        auto mod = scan::find_module("steamclient.so");
+        if (!mod.text_size) return false;
+        base = mod.base;
+    }
+    out.base = reinterpret_cast<void**>(base + spec.vtable_rva);
     out.slot_count = spec.slot_count;
     return true;
 }
@@ -231,6 +241,17 @@ bool patch_one(const HookTarget& h) {
     }
 
     void** slot_addr = vt->base + slot;
+
+    // Sanity check: a vtable slot MUST contain a userspace function pointer
+    // (high bit cleared, canonical). Garbage bytes mean the RVA is wrong
+    // and we would corrupt executable code — refuse to patch.
+    auto candidate = reinterpret_cast<std::uintptr_t>(*slot_addr);
+    if (candidate < 0x400000ULL || candidate >= 0x0000800000000000ULL) {
+        LT_ERROR("hook {}::{}: slot[{}] = {:#x} not a function pointer — aborting patch",
+                 h.class_short, h.method, slot, candidate);
+        return false;
+    }
+
     if (!page_rw(slot_addr, sizeof(void*))) {
         LT_ERROR("hook {}::{}: mprotect RW failed", h.class_short, h.method);
         return false;

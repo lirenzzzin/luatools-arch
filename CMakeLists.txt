@@ -17,20 +17,56 @@ add_compile_options(
     -D_FORTIFY_SOURCE=2
 )
 
-find_package(PkgConfig REQUIRED)
-foreach(_m lua-5.5 lua5.5 lua-5.4 lua5.4 lua)
-    pkg_check_modules(LUA IMPORTED_TARGET ${_m})
-    if(LUA_FOUND)
-        message(STATUS "Lua: using pkg-config module '${_m}'")
-        break()
-    endif()
-endforeach()
-if(NOT LUA_FOUND)
-    message(FATAL_ERROR "No usable Lua pkg-config module found")
-endif()
+# Vendored Lua 5.5.1 — static so libluatools.so has no runtime Lua dep.
+# The Steam pressure-vessel container only exposes its own /usr/lib, so a
+# dynamic liblua on the host cannot be reached at load time.
+set(LUA_SRC_DIR ${CMAKE_SOURCE_DIR}/third_party/lua-5.5.1/src)
+file(GLOB LUA_CORE_SOURCES
+    "${LUA_SRC_DIR}/lapi.c"
+    "${LUA_SRC_DIR}/lcode.c"
+    "${LUA_SRC_DIR}/lctype.c"
+    "${LUA_SRC_DIR}/ldebug.c"
+    "${LUA_SRC_DIR}/ldo.c"
+    "${LUA_SRC_DIR}/ldump.c"
+    "${LUA_SRC_DIR}/lfunc.c"
+    "${LUA_SRC_DIR}/lgc.c"
+    "${LUA_SRC_DIR}/llex.c"
+    "${LUA_SRC_DIR}/lmem.c"
+    "${LUA_SRC_DIR}/lobject.c"
+    "${LUA_SRC_DIR}/lopcodes.c"
+    "${LUA_SRC_DIR}/lparser.c"
+    "${LUA_SRC_DIR}/lstate.c"
+    "${LUA_SRC_DIR}/lstring.c"
+    "${LUA_SRC_DIR}/ltable.c"
+    "${LUA_SRC_DIR}/ltm.c"
+    "${LUA_SRC_DIR}/lundump.c"
+    "${LUA_SRC_DIR}/lvm.c"
+    "${LUA_SRC_DIR}/lzio.c"
+    "${LUA_SRC_DIR}/lauxlib.c"
+    "${LUA_SRC_DIR}/lbaselib.c"
+    "${LUA_SRC_DIR}/lcorolib.c"
+    "${LUA_SRC_DIR}/ldblib.c"
+    "${LUA_SRC_DIR}/liolib.c"
+    "${LUA_SRC_DIR}/lmathlib.c"
+    "${LUA_SRC_DIR}/loadlib.c"
+    "${LUA_SRC_DIR}/loslib.c"
+    "${LUA_SRC_DIR}/lstrlib.c"
+    "${LUA_SRC_DIR}/ltablib.c"
+    "${LUA_SRC_DIR}/lutf8lib.c"
+    "${LUA_SRC_DIR}/linit.c"
+)
+add_library(lua_static STATIC ${LUA_CORE_SOURCES})
+target_include_directories(lua_static PUBLIC ${LUA_SRC_DIR})
+target_compile_definitions(lua_static PRIVATE LUA_USE_LINUX LUA_USE_READLINE=0)
+target_compile_options(lua_static PRIVATE
+    -Wno-unused-function -Wno-unused-variable -Wno-sign-compare
+    -Wno-unused-parameter -Wno-pedantic -Wno-maybe-uninitialized
+    -Wno-stringop-overflow
+)
 
 add_library(luatools SHARED
     src/entry.cpp
+    src/audit.cpp
     src/logger.cpp
     src/registry.cpp
     src/manifest_io.cpp
@@ -43,7 +79,7 @@ add_library(luatools SHARED
 )
 
 target_include_directories(luatools PRIVATE include)
-target_link_libraries(luatools PRIVATE PkgConfig::LUA dl pthread)
+target_link_libraries(luatools PRIVATE lua_static dl pthread)
 set_target_properties(luatools PROPERTIES OUTPUT_NAME "luatools" PREFIX "lib")
 
 install(TARGETS luatools LIBRARY DESTINATION lib/luatools)

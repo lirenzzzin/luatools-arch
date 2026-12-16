@@ -25,11 +25,14 @@ struct SlotIndex {
     std::size_t slot;
 };
 
+// RVAs point to the first METHOD slot (vtable base + 16, past offset_to_top
+// and typeinfo_ptr). Resolved live via typeinfo-chain scan of the loaded
+// process memory because the resolver's static output was wrong.
 constexpr VTableSpec kVTables[] = {
-    {"14IClientUserMap",       0x2f55270, 260},
-    {"20IClientAppManagerMap", 0x2f58078, 115},
-    {"14IClientAppsMap",       0x2f57c40,  16},
-    {"17IClientBillingMap",    0x2f56fe8,   7},
+    {"14IClientUserMap",       0x34eb820, 260},
+    {"20IClientAppManagerMap", 0x34ee658, 115},
+    {"14IClientAppsMap",       0x34ee218,  16},
+    {"17IClientBillingMap",    0x34ed5a0,   7},
 };
 
 constexpr SlotIndex kSlots[] = {
@@ -72,5 +75,10 @@ bool install_hooks();
 void remove_hooks();
 void enable_probe(TargetClass cls);
 void** resolve_vtable(TargetClass cls);
+
+// Set when steamclient.so's base address is known from LD_AUDIT la_objopen.
+// In the audit namespace dl_iterate_phdr cannot see the main namespace, so
+// install_hooks must take the base this way.
+void set_steamclient_base(std::uintptr_t base);
 
 } // namespace luatools::steam

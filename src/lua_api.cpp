@@ -121,6 +121,20 @@ int l_downloadapp(lua_State* L) {
     return 0;
 }
 
+// addtoken(packageid_or_appid, hex_token) — Luie-generated LuaTools emit this
+// for package access tokens; stored opaquely in the registry for reference.
+// No hook consumes them in this build (CClientApps internal path), but we
+// accept the call so Luie scripts load without error.
+int l_addtoken(lua_State* L) {
+    AppId id = static_cast<AppId>(luaL_checkinteger(L, 1));
+    std::string tok = luaL_checkstring(L, 2);
+    LT_DEBUG("lua addtoken({}, {} bytes)", id, tok.size());
+    // Register as a plain ownership entry so the id is recognized.
+    AppEntry a; a.app_id = id;
+    Registry::instance().add_app(a);
+    return 0;
+}
+
 // setAppInfo(appid, key, value) — persisted name/overrides.
 int l_setAppInfo(lua_State* L) {
     AppId id   = static_cast<AppId>(luaL_checkinteger(L, 1));
@@ -140,6 +154,7 @@ const luaL_Reg kFuncs[] = {
     {"addlicense",    l_addlicense},
     {"queuedlc",      l_queuedlc},
     {"downloadapp",   l_downloadapp},
+    {"addtoken",      l_addtoken},
     {"setAppInfo",    l_setAppInfo},
     {nullptr, nullptr}
 };
