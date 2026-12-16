@@ -214,11 +214,46 @@ luatools-arch/
     └── HOOK-PATTERNS.md
 ```
 
-## Known limitations
+## Status (as of 2026-12-16)
+
+What works end-to-end:
+
+- **Injection via `LD_AUDIT`.** Steam's `_v2-entry-point` strips
+  `LD_PRELOAD` before the client exec, but pressure-vessel propagates
+  `LD_AUDIT` via its bwrap `--ld-audit` argument, so our auditor
+  survives the container handoff.
+- **Vendored Lua 5.5.1.** The SteamRT3 container does not expose host
+  `liblua.so`, so Lua is statically linked into `libluatools.so`.
+  No runtime Lua dependency.
+- **Lua script loading.** 668-call Borderlands 2 `.lua` (`addappid`,
+  `setManifestid`, `addtoken`, `decryptionkey`, `addlicense`) parses
+  cleanly; 450+ apps register per script.
+- **Vtable resolution.** Live typeinfo-chain scan in the loaded
+  process locates the real `.data.rel.ro` vtables for
+  `IClientUserMap`, `IClientAppManagerMap`, `IClientAppsMap`,
+  `IClientBillingMap`. The committed RVAs point to the first method
+  slot (vtable base + 16, past offset_to_top + typeinfo_ptr).
+- **Hook install.** 9/9 detours install with valid original function
+  pointers that fall inside `.text`.
+
+What is pending:
+
+- **Steam hangs after hooks install** before spawning
+  `steamwebhelper`. Process stays in `S` (sleeping) state, loads real
+  `appmanifest_*.acf` entries, then blocks. Cause not yet confirmed —
+  most likely one detour returning a value that breaks the client's
+  app-list enumeration loop (callers probably call `BIsSubscribedApp`
+  for every appid 0..N and we now return true for a 450-appid range
+  the client never expected). Set `LUATOOLS_NO_HOOKS=1` to bypass the
+  patches and confirm Steam boots fully with just the Lua registry
+  populated.
+
+### Known limitations
 
 - **Single Steam SDK build supported at a time.** Slot indices are
   baked at compile time. When Steam updates and slot indices drift,
-  rerun `luatools-resolve` and rebuild.
+  rerun `luatools-resolve` and rebuild — or re-derive live via the
+  typeinfo scan documented in `docs/HOOK-PATTERNS.md`.
 - **x86_64 only.** The 32-bit Steam client is handled by
   [SLSsteam-Plus](https://github.com/Hintay/SLSsteam-Plus); this
   project does not target `linux32/steamclient.so`.
