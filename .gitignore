@@ -1,0 +1,22 @@
+# build artifacts
+build/
+build-*/
+*.o
+*.so
+*.a
+
+# local test / scratch
+tools/
+*.swp
+.cache/
+
+# Arch package
+*.tar.zst
+pkg/
+src/sdk/
+
+# IDE
+.vscode/
+.idea/
+compile_commands.json
+.clangd/

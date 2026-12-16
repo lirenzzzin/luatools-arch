@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# luatools-launch — LD_PRELOAD wrapper around Steam.
+set -euo pipefail
+
+LIB="/usr/lib/luatools/libluatools.so"
+if [[ ! -f "$LIB" ]]; then
+    LIB="$(dirname "$(realpath "$0")")/../lib/luatools/libluatools.so"
+fi
+if [[ ! -f "$LIB" ]]; then
+    echo "luatools: libluatools.so not found" >&2
+    exit 1
+fi
+
+STEAM_BIN="${STEAM_BIN:-steam-runtime}"
+if ! command -v "$STEAM_BIN" >/dev/null 2>&1; then
+    STEAM_BIN="steam"
+fi
+
+export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$LIB"
+export LUATOOLS_LOG="${LUATOOLS_LOG:-info}"
+
+# Steam's own runtime wrapper strips LD_PRELOAD from the environment it hands
+# to the child. The env var below asks it to keep ours.
+export STEAM_RUNTIME_PRESERVE_ENV="${STEAM_RUNTIME_PRESERVE_ENV:-} LD_PRELOAD LUATOOLS_LOG"
+
+exec "$STEAM_BIN" "$@"
