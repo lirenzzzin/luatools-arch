@@ -47,6 +47,25 @@ int l_addappid(lua_State* L) {
     commit(c);
 
     AppId id = static_cast<AppId>(luaL_checkinteger(L, 1));
+
+    // LUATOOLS_ONLY_APPS="id1,id2,..." — filter: register only these appids.
+    // Lets us bisect whether many fake-owned entries break Steam's enum loop.
+    if (const char* only = std::getenv("LUATOOLS_ONLY_APPS"); only && *only) {
+        std::string s(only);
+        std::size_t p = 0; bool keep = false;
+        while (p < s.size()) {
+            std::size_t c2 = s.find(',', p);
+            std::string tok = s.substr(p, (c2 == std::string::npos ? s.size() : c2) - p);
+            if (static_cast<AppId>(std::strtoul(tok.c_str(), nullptr, 10)) == id) { keep = true; break; }
+            if (c2 == std::string::npos) break;
+            p = c2 + 1;
+        }
+        if (!keep) {
+            c.has_current = false;
+            return 0;
+        }
+    }
+
     c.current.app_id = id;
     c.has_current = true;
 

@@ -81,4 +81,9 @@ void** resolve_vtable(TargetClass cls);
 // install_hooks must take the base this way.
 void set_steamclient_base(std::uintptr_t base);
 
+// Allow install_hooks to be retried after it returned without patching
+// anything (e.g. because .data.rel.ro relocations had not yet been applied
+// when la_objopen fired).
+void reset_install_flag();
+
 } // namespace luatools::steam

@@ -29,6 +29,13 @@ void set_steamclient_base(std::uintptr_t base) {
     g_explicit_sc_base.store(base, std::memory_order_release);
 }
 
+std::atomic<bool> g_installed{false};
+
+void reset_install_flag() {
+    g_installed.store(false, std::memory_order_release);
+}
+
+
 namespace {
 
 constexpr std::size_t kClassCount = 4;
@@ -39,7 +46,6 @@ struct LiveVTable {
 };
 std::array<LiveVTable, kClassCount> g_vtables{};
 
-std::atomic<bool> g_installed{false};
 
 struct SavedSlot {
     TargetClass cls;
@@ -287,10 +293,34 @@ bool install_hooks() {
 
     parse_env_overrides();
 
-    std::size_t ok = 0;
-    for (const auto& h : kHooks) if (patch_one(h)) ++ok;
-    LT_INFO("hooks installed: {}/{}", ok, std::size(kHooks));
-    return ok > 0;
+    // LUATOOLS_SKIP="method1,method2,..." — hooks to omit for bisection.
+    std::string skip_env;
+    if (const char* v = std::getenv("LUATOOLS_SKIP"); v) skip_env = v;
+    auto is_skipped = [&](std::string_view name) {
+        std::size_t p = 0;
+        while (p < skip_env.size()) {
+            std::size_t c = skip_env.find(',', p);
+            std::string_view tok = (c == std::string::npos)
+                ? std::string_view(skip_env).substr(p)
+                : std::string_view(skip_env).substr(p, c - p);
+            if (tok == name) return true;
+            if (c == std::string::npos) break;
+            p = c + 1;
+        }
+        return false;
+    };
+
+    std::size_t ok = 0, skipped = 0;
+    for (const auto& h : kHooks) {
+        if (is_skipped(h.method)) {
+            LT_INFO("skip hook {}::{} (LUATOOLS_SKIP)", h.class_short, h.method);
+            ++skipped;
+            continue;
+        }
+        if (patch_one(h)) ++ok;
+    }
+    LT_INFO("hooks installed: {}/{} (skipped {})", ok, std::size(kHooks), skipped);
+    return ok > 0 || skipped > 0;
 }
 
 void remove_hooks() {

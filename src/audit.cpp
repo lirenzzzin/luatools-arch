@@ -58,9 +58,19 @@ void activate(std::uintptr_t base) {
 
     if (std::getenv("LUATOOLS_NO_HOOKS")) {
         LT_INFO("[audit] LUATOOLS_NO_HOOKS set — skipping hook install");
-    } else if (!luatools::steam::install_hooks()) {
-        LT_ERROR("[audit] install_hooks failed");
+        return;
     }
+
+    // la_objopen can fire before ld.so finishes R_X86_64_RELATIVE relocations
+    // on .data.rel.ro, so the vtable slots read as 0x0 and patch_one aborts.
+    // Retry a few times with a short delay until the live values appear.
+    using namespace std::chrono_literals;
+    for (int attempt = 0; attempt < 30; ++attempt) {
+        if (luatools::steam::install_hooks()) return;
+        luatools::steam::reset_install_flag();
+        std::this_thread::sleep_for(200ms);
+    }
+    LT_ERROR("[audit] install_hooks gave up after retries");
 }
 
 std::string self_comm() {
@@ -74,14 +84,14 @@ std::string self_comm() {
     return s;
 }
 
+// Only the inner `steam` binary loads steamclient.so and runs the IPC
+// handlers whose vtables we patch. steamwebhelper is CEF and never resolves
+// IClient*Map, and loading our audit lib into its sandboxed GPU/renderer
+// children trips the seccomp filter and the GPU process launch fails
+// (error 1002 in cef_log), after which CEF gives up.
 bool should_audit() {
     if (const char* v = std::getenv("LUATOOLS_FORCE"); v && *v) return true;
-    static const char* kAllow[] = {
-        "steam", "steamwebhelper", "steamclient", "gameoverlayui"
-    };
-    const std::string c = self_comm();
-    for (const char* a : kAllow) if (c == a) return true;
-    return false;
+    return self_comm() == "steam";
 }
 
 } // namespace
@@ -92,9 +102,20 @@ extern "C" {
 // -fvisibility=hidden, so this attribute is required.
 __attribute__((visibility("default")))
 unsigned int la_version(unsigned int /*version*/) {
-    // Returning 0 trips `unload_audit_module` assertion in some glibc
-    // builds — always return LAV_CURRENT and filter inside la_objopen.
-    (void)self_comm;
+    // Must always return LAV_CURRENT. Returning 0 triggers glibc's
+    // `unload_audit_module` inconsistency assertion in child processes
+    // (rtld.c:887, _ns_loaded != NULL), which crashes the whole exec chain.
+    // Per-process gating happens in la_objopen instead.
+    //
+    // If we are not the inner `steam` process (the one that loads
+    // steamclient.so and where the hooks live), strip LD_AUDIT from the
+    // environment so any children we exec do NOT inherit the auditor.
+    // Loading libluatools.so into CEF's sandboxed GPU subprocess crashes
+    // its launch (GPU process error_code=1002 in cef_log) and after nine
+    // failed launches CEF kills steamwebhelper.
+    if (!should_audit()) {
+        unsetenv("LD_AUDIT");
+    }
     return LAV_CURRENT;
 }
 
