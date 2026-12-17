@@ -107,13 +107,16 @@ unsigned int la_version(unsigned int /*version*/) {
     // (rtld.c:887, _ns_loaded != NULL), which crashes the whole exec chain.
     // Per-process gating happens in la_objopen instead.
     //
-    // If we are not the inner `steam` process (the one that loads
-    // steamclient.so and where the hooks live), strip LD_AUDIT from the
-    // environment so any children we exec do NOT inherit the auditor.
-    // Loading libluatools.so into CEF's sandboxed GPU subprocess crashes
-    // its launch (GPU process error_code=1002 in cef_log) and after nine
-    // failed launches CEF kills steamwebhelper.
-    if (!should_audit()) {
+    // Strip LD_AUDIT when we land in steamwebhelper so the CEF children
+    // it execs (zygotes, GPU process, renderers, utilities) do not inherit
+    // the auditor. Loading libluatools.so inside those sandboxed children
+    // trips the seccomp filter and the GPU subprocess launch fails with
+    // "error_code=1002 PROCESS_LAUNCH_FAILED"; after nine attempts CEF
+    // kills steamwebhelper and the client loops. Only strip in the exact
+    // comm "steamwebhelper" — stripping anywhere else (bash, steam.sh,
+    // srt-bwrap, pv-adverb) kills the chain before the inner `steam`
+    // binary ever gets our audit loaded.
+    if (self_comm() == "steamwebhelper") {
         unsetenv("LD_AUDIT");
     }
     return LAV_CURRENT;
