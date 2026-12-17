@@ -19,6 +19,7 @@
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <unordered_set>
 #include <vector>
 
 namespace luatools::steam {
@@ -80,6 +81,9 @@ GetDLCCount_t        orig_GetDLCCount        = nullptr;
 BGetDLCDataByIndex_t orig_BGetDLCDataByIndex = nullptr;
 HasActiveLicense_t   orig_HasActiveLicense   = nullptr;
 RequestFreeLicense_t orig_RequestFreeLicense = nullptr;
+GetSubscribedApps_t           orig_GetSubscribedApps           = nullptr;
+BUpdateAppOwnershipTicket_t   orig_BUpdateAppOwnershipTicket   = nullptr;
+IsUserSubscribedAppInTicket_t orig_IsUserSubscribedAppInTicket = nullptr;
 
 // ---- detours ----
 bool det_BIsSubscribedApp(void* self, std::uint32_t appid) {
@@ -139,6 +143,54 @@ std::uint64_t det_RequestFreeLicense(void* self, const std::uint32_t* apps, int 
     return orig_RequestFreeLicense(self, apps, count);
 }
 
+// Returns the client's full owned-appid list to the UI. Append our registered
+// appids that aren't already there — this is what makes the library listing
+// show spoofed apps. Steam only pays attention to the first `size` entries,
+// so we respect the cap.
+std::uint32_t det_GetSubscribedApps(void* self, std::uint32_t* out,
+                                    std::uint32_t size, std::uint8_t flag) {
+    std::uint32_t count = orig_GetSubscribedApps(self, out, size, flag);
+    if (!out || count >= size) return count;
+
+    auto owned = Registry::instance().all_apps();
+    std::unordered_set<std::uint32_t> seen;
+    seen.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) seen.insert(out[i]);
+
+    std::uint32_t added = 0;
+    for (auto id : owned) {
+        if (count >= size) break;
+        if (seen.insert(id).second) {
+            out[count++] = id;
+            ++added;
+        }
+    }
+    LT_TRACE("[hook] GetSubscribedApps -> {} (added {})", count, added);
+    return count;
+}
+
+// Ownership-ticket update. For spoofed apps Steam would call the server and
+// fail ("no license"); return 1 (success) so the install flow proceeds.
+std::uint32_t det_BUpdateAppOwnershipTicket(void* self, std::uint32_t appid, bool stale) {
+    if (Registry::instance().is_owned(appid)) {
+        LT_TRACE("[hook] BUpdateAppOwnershipTicket({}) -> 1 (spoof)", appid);
+        return 1;
+    }
+    return orig_BUpdateAppOwnershipTicket(self, appid, stale);
+}
+
+// Is the user subscribed to this app per the (server-signed) ownership ticket?
+// For spoofed apps return 1 so the client's install path accepts them.
+std::uint8_t det_IsUserSubscribedAppInTicket(void* self, std::uint32_t steamid,
+                                             std::uint32_t a2, std::uint32_t a3,
+                                             std::uint32_t appid) {
+    if (Registry::instance().is_owned(appid)) {
+        LT_TRACE("[hook] IsUserSubscribedAppInTicket({}) -> 1 (spoof)", appid);
+        return 1;
+    }
+    return orig_IsUserSubscribedAppInTicket(self, steamid, a2, a3, appid);
+}
+
 // ---- hook table ----
 struct HookTarget {
     const char*  class_short;
@@ -175,6 +227,15 @@ const HookTarget kHooks[] = {
     {"IClientBillingMap",    "RequestFreeLicenseForApps",
         reinterpret_cast<void**>(&orig_RequestFreeLicense),
         reinterpret_cast<void*>(det_RequestFreeLicense)},
+    {"IClientUserMap",       "GetSubscribedApps",
+        reinterpret_cast<void**>(&orig_GetSubscribedApps),
+        reinterpret_cast<void*>(det_GetSubscribedApps)},
+    {"IClientUserMap",       "BUpdateAppOwnershipTicket",
+        reinterpret_cast<void**>(&orig_BUpdateAppOwnershipTicket),
+        reinterpret_cast<void*>(det_BUpdateAppOwnershipTicket)},
+    {"IClientUserMap",       "IsUserSubscribedAppInTicket",
+        reinterpret_cast<void**>(&orig_IsUserSubscribedAppInTicket),
+        reinterpret_cast<void*>(det_IsUserSubscribedAppInTicket)},
 };
 
 std::size_t override_for(std::string_view method);

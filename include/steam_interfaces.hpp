@@ -36,17 +36,21 @@ constexpr VTableSpec kVTables[] = {
 };
 
 constexpr SlotIndex kSlots[] = {
-    {"IClientUserMap",       "BIsSubscribedApp",          182},
-    {"IClientAppManagerMap", "GetAppInstallState",          4},
-    {"IClientAppManagerMap", "GetAppInstallDir",            5},
-    {"IClientAppManagerMap", "IsAppDlcInstalled",           9},
-    {"IClientAppManagerMap", "BIsDlcEnabled",              11},
-    {"IClientAppManagerMap", "BIsAppUpToDate",             21},
-    {"IClientAppManagerMap", "GetInstalledDepots",         30},
-    {"IClientAppsMap",       "GetDLCCount",                 8},
-    {"IClientAppsMap",       "BGetDLCDataByIndex",          9},
-    {"IClientBillingMap",    "RequestFreeLicenseForApps",   6},
-    {"IClientBillingMap",    "HasActiveLicense",            1},
+    {"IClientUserMap",       "BIsSubscribedApp",                182},
+    {"IClientUserMap",       "GetSubscribedApps",               183},
+    {"IClientUserMap",       "BUpdateAppOwnershipTicket",        69},
+    {"IClientUserMap",       "IsUserSubscribedAppInTicket",     119},
+    {"IClientUserMap",       "GetAppOwnershipTicketExtendedData", 106},
+    {"IClientAppManagerMap", "GetAppInstallState",                4},
+    {"IClientAppManagerMap", "GetAppInstallDir",                  5},
+    {"IClientAppManagerMap", "IsAppDlcInstalled",                 9},
+    {"IClientAppManagerMap", "BIsDlcEnabled",                    11},
+    {"IClientAppManagerMap", "BIsAppUpToDate",                   21},
+    {"IClientAppManagerMap", "GetInstalledDepots",               30},
+    {"IClientAppsMap",       "GetDLCCount",                       8},
+    {"IClientAppsMap",       "BGetDLCDataByIndex",                9},
+    {"IClientBillingMap",    "RequestFreeLicenseForApps",         6},
+    {"IClientBillingMap",    "HasActiveLicense",                  1},
 };
 
 enum class TargetClass { User, AppManager, Apps, Billing };
@@ -70,6 +74,12 @@ using GetDLCCount_t        = int  (*)(void*, std::uint32_t);
 using BGetDLCDataByIndex_t = bool (*)(void*, std::uint32_t, int, std::uint32_t*, bool*, char*, int);
 using HasActiveLicense_t   = bool (*)(void*, std::uint32_t);
 using RequestFreeLicense_t = std::uint64_t (*)(void*, const std::uint32_t*, int);
+
+// IClientUserMap ownership-list / ticket surface — needed for the library UI
+// to display spoofed apps and for Steam's install flow to pass licensing.
+using GetSubscribedApps_t          = std::uint32_t (*)(void*, std::uint32_t*, std::uint32_t, std::uint8_t);
+using BUpdateAppOwnershipTicket_t  = std::uint32_t (*)(void*, std::uint32_t, bool);
+using IsUserSubscribedAppInTicket_t = std::uint8_t (*)(void*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
 
 bool install_hooks();
 void remove_hooks();
